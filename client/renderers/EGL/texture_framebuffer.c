@@ -105,9 +105,27 @@ static bool egl_texFBUpdate(EGL_Texture * texture, const EGL_TexUpdate * update)
   }
   else
   {
-    memcpy(damage->rects + damage->count, update->rects,
-      update->rectCount * sizeof(FrameDamageRect));
-    damage->count += update->rectCount;
+    /* Clip incoming damage to the current texture. Around a guest mode change
+     * the guest can report rects sized for the previous mode (e.g. 1920 wide
+     * against a 1919x694 frame); copying those overruns the mapped buffer. */
+    const uint32_t maxW = texture->format.pixFmt == EGL_PF_BGR_32 ?
+      texture->format.width * 4 / 3 : texture->format.width;
+    const uint32_t maxH = texture->format.height;
+    for (int i = 0; i < update->rectCount; ++i)
+    {
+      FrameDamageRect r = update->rects[i];
+      if (r.x >= maxW || r.y >= maxH)
+        continue;
+      if (r.width > maxW - r.x || r.height > maxH - r.y)
+      {
+        DEBUG_WARN("Clipping damage rect %ux%u+%u+%u to %ux%u",
+          r.width, r.height, r.x, r.y, maxW, maxH);
+        r.width  = min(r.width , maxW - r.x);
+        r.height = min(r.height, maxH - r.y);
+      }
+      if (r.width && r.height)
+        damage->rects[damage->count++] = r;
+    }
 
     if (texture->format.pixFmt == EGL_PF_BGR_32)
     {

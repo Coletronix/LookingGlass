@@ -1,0 +1,33 @@
+# syntax=docker/dockerfile:1
+# helios-windows with qemu-helios rebuilt with SPICE (Looking Glass input/audio/clipboard).
+ARG BASE="ghcr.io/winboat-org/helios-windows:6.03.8"
+ARG QEMU_REF="58343750f1bea7ee1863aa0d86719cb031c6c690"
+
+FROM ${BASE} AS builder
+ARG QEMU_REF
+RUN apt-get update && apt-get install --no-install-recommends -y \
+      build-essential bison ca-certificates flex git libaio-dev libcap-ng-dev libdrm-dev \
+      libepoxy-dev libfdt-dev libgbm-dev libglib2.0-dev libgnutls28-dev libjpeg-dev \
+      libpixman-1-dev libpng-dev libseccomp-dev libslirp-dev liburing-dev libusb-1.0-0-dev \
+      libusbredirparser-dev libvulkan-dev libzstd-dev meson ninja-build pkgconf python3-yaml \
+      python3-venv zlib1g-dev libspice-server-dev libspice-protocol-dev \
+    && rm -rf /var/lib/apt/lists/*
+RUN git init /src/qemu-helios \
+    && git -C /src/qemu-helios remote add origin https://github.com/rupansh/qemu-helios.git \
+    && git -C /src/qemu-helios fetch --depth=1 origin "$QEMU_REF" \
+    && git -C /src/qemu-helios checkout --detach FETCH_HEAD \
+    && git -C /src/qemu-helios submodule update --init --depth=1 third_party/Vulkan-Headers
+RUN cd /src/qemu-helios \
+    && PKG_CONFIG_PATH=/opt/helios/lib/pkgconfig ./configure \
+      --prefix=/opt/helios --target-list=x86_64-softmmu --enable-kvm --enable-opengl \
+      --enable-virglrenderer --enable-vnc --enable-spice --disable-docs --disable-gtk \
+      --disable-libnfs --disable-modules --disable-sdl --disable-werror \
+    && ninja -C build \
+    && DESTDIR=/out ninja -C build install \
+    && strip /out/opt/helios/bin/qemu-system-x86_64
+
+FROM ${BASE}
+RUN apt-get update && apt-get install --no-install-recommends -y libspice-server1 \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=builder /out/opt/helios/bin/qemu-system-x86_64 /opt/helios/bin/qemu-system-x86_64
+LABEL io.helios.qemu.spice="1"
