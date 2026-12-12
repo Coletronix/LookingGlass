@@ -34,6 +34,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <math.h>
+#include <time.h>
 #include <stdatomic.h>
 #include <linux/input.h>
 
@@ -568,6 +569,206 @@ int main_cursorThread(void * unused)
   return 0;
 }
 
+_Atomic uint64_t g_lgFrameSerial = 0;
+_Atomic uint64_t g_lgJudderEvents = 0;
+_Atomic uint64_t g_lgRefreshNs = 0;
+_Atomic uint64_t g_lgLastPresentNs = 0;
+
+/* winboat-local anti-judder. The guest composes at its own ~60Hz clock and the
+ * host display refreshes at a slightly different rate (59.977Hz here), so the
+ * frame-arrival phase slowly sweeps across the compositor's latch point; while
+ * it is near the latch, capture jitter makes consecutive frames land on
+ * alternating sides of it and the screen alternately repeats and skips frames
+ * (bursts of ~40 judder events every ~40s). The client learns the latch phase
+ * from presentation feedback (histogram of the arrival phase at judder events)
+ * and delays each frame upload by the smallest amount that keeps the arrival
+ * phase >= R/4 away from it (0..R/2, ~2ms on average). Until enough judder has
+ * been seen to locate the latch it toggles 0 / R/2 on each judder event.
+ * Measured (hbstress 60fps, 59.977Hz host): 1.3 judder events/s -> 0.05/s.
+ *   LG_ANTIJUDDER=1          enable (winboat-lg default)
+ *   LG_PRESENT_DELAY_US=<n>  fixed delay (testing)
+ */
+static uint64_t monoNs(void)
+{
+  /* same clock as wp_presentation feedback (CLOCK_MONOTONIC; nanotime() is
+   * MONOTONIC_RAW, whose rate differs by up to ~hundreds of ppm) */
+  struct timespec ts;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return (uint64_t)ts.tv_sec * 1000000000ULL + ts.tv_nsec;
+}
+
+static void antiJudderLog(FILE * log, const char * what, uint64_t delayNs,
+    uint64_t events, double phaseMs, double dangerMs)
+{
+  if (!log)
+    return;
+  struct timespec ts;
+  clock_gettime(CLOCK_REALTIME, &ts);
+  struct tm tm;
+  gmtime_r(&ts.tv_sec, &tm);
+  fprintf(log, "%02d:%02d:%02d.%03ld antijudder %s delay=%lluus events=%llu phase=%.2fms danger=%.2fms\n",
+      tm.tm_hour, tm.tm_min, tm.tm_sec, ts.tv_nsec / 1000000, what,
+      (unsigned long long)(delayNs / 1000), (unsigned long long)events,
+      phaseMs, dangerMs);
+}
+
+/* circular distance between two phases in [0, R) */
+static double phaseDist(double a, double b, double R)
+{
+  double d = fmod(fabs(a - b), R);
+  return d > R / 2 ? R - d : d;
+}
+
+static void antiJudderDelay(void)
+{
+  static bool     init = false, adaptive = false, verbose = false;
+  static uint64_t fixedNs = 0, delayNs = 0, lastEvents = 0, lastToggle = 0;
+  static uint64_t lastArrival = 0;
+  static double   phx = 0, phy = 0;          /* EMA of the raw arrival phase (unit vector) */
+  static uint64_t lastSwitchEvents = 0;
+  static FILE *   log = NULL;
+  if (!init)
+  {
+    init = true;
+    const char * a = getenv("LG_ANTIJUDDER");
+    adaptive = a && *a == '1';
+    const char * f = getenv("LG_PRESENT_DELAY_US");
+    if (f && atoi(f) > 0)
+      fixedNs = (uint64_t)atoi(f) * 1000ULL;
+    const char * v = getenv("LG_ANTIJUDDER_LOG");
+    verbose = v && *v == '1';
+    const char * lp = getenv("LG_HITCH_LOG");
+    if (lp && *lp && (adaptive || fixedNs))
+    {
+      log = fopen(lp, "a");
+      if (log)
+        setvbuf(log, NULL, _IOLBF, 0);
+    }
+  }
+
+  if (fixedNs)
+  {
+    nsleep(fixedNs);
+    return;
+  }
+  if (!adaptive)
+    return;
+
+  const uint64_t now    = monoNs();
+  const uint64_t events = atomic_load_explicit(&g_lgJudderEvents, memory_order_relaxed);
+  const uint64_t R      = atomic_load_explicit(&g_lgRefreshNs, memory_order_relaxed);
+  const uint64_t vbl    = atomic_load_explicit(&g_lgLastPresentNs, memory_order_relaxed);
+  const uint64_t dt     = lastArrival ? now - lastArrival : 0;
+  lastArrival = now;
+
+  /* Track the raw arrival phase against the host vblank grid while the guest
+   * streams at about display rate. The phase sweeps slowly (one refresh per
+   * beat period, ~40s here), so a ~1s EMA follows it while averaging out the
+   * capture jitter. */
+  bool havePhase = false;
+  double phase = 0, Rd = (double)R;
+  if (R && vbl && dt > R / 2 && dt < R + R / 2)
+  {
+    int64_t off = (int64_t)(now - vbl) % (int64_t)R;
+    if (off < 0)
+      off += (int64_t)R;
+    const double a = 2.0 * M_PI * (double)off / Rd;
+    phx += 0.03 * (cos(a) - phx);
+    phy += 0.03 * (sin(a) - phy);
+    if (phx * phx + phy * phy > 0.25)
+    {
+      havePhase = true;
+      phase = fmod(atan2(phy, phx) / (2.0 * M_PI) * Rd + Rd, Rd);
+    }
+  }
+
+  /* Learn where the compositor latch is: a histogram of the effective phase
+   * (arrival + delay) at which judder events occur. The latch is fixed
+   * relative to the vblank grid, so bursts pile up in one bin while stray
+   * events (guest hiccups) stay scattered. */
+  enum { BINS = 24 };
+  static double   hist[BINS];
+  static uint64_t histR = 0;
+  if (R > histR + histR / 100 || R + R / 100 < histR)
+  {
+    memset(hist, 0, sizeof(hist));
+    histR = R;
+  }
+
+  if (events != lastEvents)
+  {
+    const uint64_t n = events - lastEvents;
+    lastEvents = events;
+    /* frames in flight during our own switch were timed with the old delay */
+    if (havePhase && now - lastToggle > 300000000ULL)
+    {
+      const double eff = fmod(phase + (double)delayNs, Rd);
+      hist[(int)(eff / Rd * BINS) % BINS] += (double)n;
+    }
+  }
+
+  /* danger = smoothed histogram peak, once it has real evidence */
+  bool   haveDanger = false;
+  double danger     = 0;
+  {
+    double best = 0;
+    int    bi   = 0;
+    for (int i = 0; i < BINS; ++i)
+    {
+      const double v = hist[(i + BINS - 1) % BINS] + 2 * hist[i] + hist[(i + 1) % BINS];
+      if (v > best)
+      {
+        best = v;
+        bi   = i;
+      }
+    }
+    if (best >= 8)
+    {
+      haveDanger = true;
+      danger = ((double)bi + 0.5) * Rd / BINS;
+    }
+  }
+
+  if (R && now - lastToggle > 1500000000ULL)
+  {
+    if (haveDanger && havePhase)
+    {
+      /* predictive, least latency: keep the effective phase (arrival + delay)
+       * at least M from the latch, using the smallest delay that does so.
+       * Recompute only once the margin has shrunk below M - 1ms, so the delay
+       * moves in ~1ms steps as the phase sweeps, plus one larger step per beat
+       * period, instead of a half-refresh jump twice per beat. */
+      const double M   = Rd / 4;
+      const double cur = phaseDist(fmod(phase + (double)delayNs, Rd), danger, Rd);
+      if (cur < M - 1e6)
+      {
+        /* eff must leave the open interval (danger - M, danger + M) */
+        const double x = fmod(phase - (danger - M) + 2 * Rd, Rd);
+        const uint64_t want = x >= 2 * M ? 0 : (uint64_t)(2 * M - x);
+        if (want != delayNs)
+        {
+          delayNs    = want;
+          lastToggle = now;
+          if (verbose)
+            antiJudderLog(log, "predict", delayNs, events, phase / 1e6, danger / 1e6);
+        }
+      }
+    }
+    else if (!haveDanger && events != lastSwitchEvents)
+    {
+      /* no model yet: react to judder by switching */
+      delayNs    = delayNs ? 0 : R / 2;
+      lastToggle = now;
+      antiJudderLog(log, "react", delayNs, events, phase / 1e6, -1);
+    }
+  }
+  /* events inside the settle window are our own switch's, not a new burst */
+  lastSwitchEvents = events;
+
+  if (delayNs)
+    nsleep(delayNs);
+}
+
 int main_frameThread(void * unused)
 {
   struct DMAFrameInfo
@@ -862,6 +1063,26 @@ int main_frameThread(void * unused)
       }
     }
 
+    /* winboat-local: LG_ARRIVAL_LOG=<file> logs "A <arrival CLOCK_MONOTONIC ns>
+     * <guest frameSerial> <last host present ns>" per frame (capture jitter) */
+    {
+      static FILE * arrLog = NULL;
+      static bool   arrInit = false;
+      if (!arrInit)
+      {
+        arrInit = true;
+        const char * p = getenv("LG_ARRIVAL_LOG");
+        if (p && *p)
+          arrLog = fopen(p, "a");
+      }
+      if (arrLog)
+        fprintf(arrLog, "A %llu %u %llu\n", (unsigned long long)monoNs(),
+            frame->frameSerial, (unsigned long long)atomic_load_explicit(
+              &g_lgLastPresentNs, memory_order_relaxed));
+    }
+
+    antiJudderDelay();
+
     FrameBuffer * fb = (FrameBuffer *)(((uint8_t*)frame) + frame->offset);
     if (!RENDERER(onFrame, fb, g_state.useDMA ? dma->fd : -1,
           frame->damageRects, frame->damageRectsCount))
@@ -894,9 +1115,42 @@ int main_frameThread(void * unused)
 
     if (g_state.lastFrameTimeValid)
       ringbuffer_push(g_state.uploadTimings, &(float) { delta * 1e-6f });
+
+    // winboat-local: optional frame-gap log for stutter investigation
+    // (LG_HITCH_LOG=<file>): one line per gap > LG_HITCH_MS (default 40ms) with UTC wall time
+    {
+      static FILE * hitchLog = NULL;
+      static bool   hitchInit = false;
+      static uint64_t hitchNs = 40000000ULL;
+      if (!hitchInit)
+      {
+        hitchInit = true;
+        const char * path = getenv("LG_HITCH_LOG");
+        if (path && *path)
+        {
+          hitchLog = fopen(path, "a");
+          if (hitchLog)
+            setvbuf(hitchLog, NULL, _IOLBF, 0);
+        }
+        const char * ms = getenv("LG_HITCH_MS");
+        if (ms && atoi(ms) > 0)
+          hitchNs = (uint64_t)atoi(ms) * 1000000ULL;
+      }
+      if (hitchLog && g_state.lastFrameTimeValid && delta > hitchNs)
+      {
+        struct timespec ts;
+        clock_gettime(CLOCK_REALTIME, &ts);
+        struct tm tm;
+        gmtime_r(&ts.tv_sec, &tm);
+        fprintf(hitchLog, "%02d:%02d:%02d.%03ld gap %.0fms\n",
+            tm.tm_hour, tm.tm_min, tm.tm_sec, ts.tv_nsec / 1000000,
+            delta * 1e-6);
+      }
+    }
     g_state.lastFrameTimeValid = true;
 
     atomic_fetch_add_explicit(&g_state.frameCount, 1, memory_order_relaxed);
+    atomic_fetch_add_explicit(&g_lgFrameSerial, 1, memory_order_relaxed);
     if (g_state.jitRender)
     {
       if (atomic_load_explicit(&g_state.pendingCount, memory_order_acquire) < 10)
