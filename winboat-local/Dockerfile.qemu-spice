@@ -2,6 +2,7 @@
 # helios-windows with qemu-helios rebuilt with SPICE (Looking Glass input/audio/clipboard).
 ARG BASE="ghcr.io/winboat-org/helios-windows:6.03.8"
 ARG QEMU_REF="58343750f1bea7ee1863aa0d86719cb031c6c690"
+ARG VIRGL_REF="986b5fc57b07c06b5e0b3a3694d06898ebc80163"
 
 FROM ${BASE} AS builder
 ARG QEMU_REF
@@ -26,8 +27,31 @@ RUN cd /src/qemu-helios \
     && DESTDIR=/out ninja -C build install \
     && strip /out/opt/helios/bin/qemu-system-x86_64
 
+# virglrenderer with process render workers instead of threads.  In thread mode
+# every context shares one renderer mutex and one NVIDIA driver instance, and
+# context teardown thrd_join()s the worker; a worker spinning in
+# vkDestroyDevice on a lost device then blocks the server, which blocks QEMU's
+# main loop and freezes the whole VM.  Process workers are SIGKILLed instead.
+# (Trade-off: VKR_DEVICE_MEMORY_LIMIT_BYTES becomes a per-context budget.)
+# Kept unstripped (debugoptimized) so hangs can be backtraced.
+ARG VIRGL_REF
+COPY patches/ /tmp/patches/
+RUN git init /src/virglrenderer \
+    && git -C /src/virglrenderer remote add origin https://gitlab.freedesktop.org/virgl/virglrenderer.git \
+    && git -C /src/virglrenderer fetch --depth=1 origin "$VIRGL_REF" \
+    && git -C /src/virglrenderer checkout --detach FETCH_HEAD \
+    && git -C /src/virglrenderer apply /tmp/patches/virglrenderer-device-memory-budget.patch \
+         /tmp/patches/virglrenderer-opaque-resource-import.patch \
+    && meson setup /src/virglrenderer/build /src/virglrenderer --prefix=/opt/helios --libdir=lib \
+         --buildtype=debugoptimized -Dplatforms=egl -Dvenus=true -Drender-server-worker=process \
+         -Dunstable-apis=true -Dtests=false -Dvideo=false \
+    && meson compile -C /src/virglrenderer/build \
+    && DESTDIR=/out meson install -C /src/virglrenderer/build
+
 FROM ${BASE}
 RUN apt-get update && apt-get install --no-install-recommends -y libspice-server1 \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=builder /out/opt/helios/bin/qemu-system-x86_64 /opt/helios/bin/qemu-system-x86_64
-LABEL io.helios.qemu.spice="1"
+COPY --from=builder /out/opt/helios/lib/ /opt/helios/lib/
+COPY --from=builder /out/opt/helios/libexec/ /opt/helios/libexec/
+LABEL io.helios.qemu.spice="1" io.helios.virgl.worker="process"

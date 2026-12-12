@@ -12,9 +12,15 @@ after a guest mode change.
    `f /dev/shm/looking-glass 0660 <user> <user> -`, then `systemd-tmpfiles --create`.
 2. QEMU with SPICE: the stock `helios-windows` QEMU is built `--disable-spice`. SPICE
    carries LG input, audio and clipboard.
-   `docker build -t helios-windows:6.03.8-spice -f Dockerfile.qemu-spice .`
+   The same image also rebuilds virglrenderer with `-Drender-server-worker=process`.
+   In the stock thread mode, a context stuck in NVIDIA's `vkDestroyDevice` after a GPU
+   fault (Xid 31) blocks the render server and QEMU's main loop, which freezes the whole
+   VM. Process workers get SIGKILLed instead. The 4 GiB VRAM budget then applies per
+   context.
+   `docker build -t helios-windows:6.03.8-spice-proc -f Dockerfile.qemu-spice .`
+   (run from this directory; `patches/` are copied from winboat-org/helios-windows)
 3. Compose (`~/.winboat/docker-compose.yml`):
-   - `image: helios-windows:6.03.8-spice`
+   - `image: helios-windows:6.03.8-spice-proc`
    - `HOST_PORTS: "7149,5930"` keeps the SPICE port on the container instead of
      DNAT'ing it into the VM.
    - Append to `ARGUMENTS`:
