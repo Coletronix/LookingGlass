@@ -221,6 +221,18 @@ reInit:
     return false;
 
   UINT64 alignSize = CPlatformInfo::GetPageSize();
+
+  /* On Helios with the paired renderer D3D12 FL12_0 device creation succeeds,
+   * but the device is removed as soon as it opens the IddCx surface, so no
+   * frame is ever captured. Allow forcing the D3D11 readback path. */
+  const bool forceD3D11 = g_settings.ReadBoolValue(L"D3D11Readback", false);
+  if (forceD3D11)
+  {
+    DEBUG_INFO("InitDevices: D3D11Readback set; skipping D3D12, using D3D11 readback path");
+    m_dx12Device.reset();
+  }
+  else
+  {
   m_dx12Device = std::make_shared<CD3D12Device>(m_renderAdapter);
   switch (m_dx12Device->Init(m_devContext->GetIVSHMEM(), alignSize))
   {
@@ -249,6 +261,7 @@ reInit:
         return false;
       }
       goto reInit;
+  }
   }
 
   if (!m_devContext->SetupLGMP(alignSize))

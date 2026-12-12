@@ -26,6 +26,7 @@ Copy-Item -Force "$new\*" $dst
 $rk = 'HKLM:\SOFTWARE\LookingGlass\IDD'
 New-Item -Force -ErrorAction SilentlyContinue $rk | Out-Null
 New-ItemProperty -Force $rk -Name HeliosRenderAdapter -PropertyType DWord -Value 1 | Out-Null
+New-ItemProperty -Force $rk -Name D3D11Readback -PropertyType DWord -Value 1 | Out-Null
 Get-ItemProperty $rk | Format-List | Out-String
 
 "== install"

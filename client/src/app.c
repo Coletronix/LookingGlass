@@ -73,6 +73,11 @@ bool app_isOverlayMode(void)
   if (g_state.overlayInput)
     return true;
 
+  /* input teardown (waylandInputFree -> app_handleMouseBasic) can run after
+   * the overlay list has been freed during shutdown */
+  if (!g_state.overlays)
+    return false;
+
   bool result = false;
   struct Overlay * overlay;
   ll_lock(g_state.overlays);

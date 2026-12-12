@@ -10,17 +10,23 @@ after a guest mode change.
 
 1. Shared memory: `/etc/tmpfiles.d/10-looking-glass.conf`
    `f /dev/shm/looking-glass 0660 <user> <user> -`, then `systemd-tmpfiles --create`.
-2. QEMU with SPICE: the stock `helios-windows` QEMU is built `--disable-spice`. SPICE
-   carries LG input, audio and clipboard.
-   The same image also rebuilds virglrenderer with `-Drender-server-worker=process`.
-   In the stock thread mode, a context stuck in NVIDIA's `vkDestroyDevice` after a GPU
-   fault (Xid 31) blocks the render server and QEMU's main loop, which freezes the whole
-   VM. Process workers get SIGKILLed instead. The 4 GiB VRAM budget then applies per
-   context.
-   `docker build -t helios-windows:6.03.8-spice-proc -f Dockerfile.qemu-spice .`
-   (run from this directory; `patches/` are copied from winboat-org/helios-windows)
+2. Host stack: build `Dockerfile.helios-pinned` (recommended):
+   `docker build -t helios-windows:6.03.8-pinned -f Dockerfile.helios-pinned .`
+   It rebuilds venus-protocol fe08e82, virglrenderer 34ef854 (winboat-org fork) and
+   qemu-helios 6577af9 from the winboat-devenv pins the guest drivers are built
+   against. The stock helios-windows:6.03.8 image ships upstream virglrenderer
+   986b5fc + 2 patches and an older qemu-helios. That mismatch produced NVIDIA
+   Xid 31/32 PBDMA faults when DWM composed shared surfaces (opening or moving
+   windows), then lost devices and a frozen desktop. The fork's "preserve export
+   contracts" fix is the prime suspect. The image also enables SPICE (LG input and
+   audio) and process render workers, so a hung context gets SIGKILLed instead
+   of stalling the render server and QEMU's main loop.
+   (`Dockerfile.qemu-spice` is the older variant on top of the stock renderer.)
+   QEMU 11.1.1 logs `vhost_set_mem_table failed: Argument list too long` while
+   blob memory is mapped. That is harmless for networking; raise
+   `vhost max_mem_regions` on the host to silence it.
 3. Compose (`~/.winboat/docker-compose.yml`):
-   - `image: helios-windows:6.03.8-spice-proc`
+   - `image: helios-windows:6.03.8-pinned`
    - `HOST_PORTS: "7149,5930"` keeps the SPICE port on the container instead of
      DNAT'ing it into the VM.
    - Append to `ARGUMENTS`:
@@ -43,7 +49,7 @@ after a guest mode change.
   2022, then builds `idd/LGIdd.sln`. It expects Mesa sources at `C:\hb\src\mesa`
   (used only for the Vulkan headers).
 - `install-lgidd.ps1`: removes the previous IDD, trusts the build's test-signing cert,
-  sets `HKLM\SOFTWARE\LookingGlass\IDD\HeliosRenderAdapter=1` and installs.
+  sets `HKLM\SOFTWARE\LookingGlass\IDD\HeliosRenderAdapter=1` and `D3D11Readback=1` and installs. With the paired renderer, D3D12 FL12_0 device creation succeeds but the device is removed as soon as it opens the IddCx surface, so force the D3D11 path. Set the fixed mode with `ExtraMode="2560x1440@60*"`, then run `pnputil /restart-device` on the IDD.
 - `Set-Autologon.ps1 -User <u> -Password <p>`: LGIddHelper needs a console session.
 
 Do not RDP into the VM (for example through WinBoat apps) while you use LG. RDP takes
