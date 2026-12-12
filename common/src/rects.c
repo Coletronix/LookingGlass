@@ -328,12 +328,19 @@ static void rectCopyUnaligned_avx(
   src += ystart * srcPitch + dx;
   dst += ystart * dstPitch + dx;
 
-  const int align = (32 - ((uintptr_t)dst & 31)) & 31;
-  const int nvec  = (width - align) / sizeof(__m256i);
-  const int rem   = (width - align) % sizeof(__m256i);
-
   for (int i = ystart; i < yend; ++i)
   {
+    /* The destination alignment must be computed per row: when the pitch is
+     * not a multiple of 32 (e.g. a 2550 pixel wide BGRA frame, pitch 10200)
+     * it changes from row to row, and _mm256_stream_si256 faults on an
+     * unaligned address. Narrow rows that cannot reach an aligned address
+     * fall back to a byte copy. */
+    int align = (32 - ((uintptr_t)dst & 31)) & 31;
+    if (align > width)
+      align = width;
+    const int nvec = (width - align) / (int)sizeof(__m256i);
+    const int rem  = (width - align) % (int)sizeof(__m256i);
+
     // copy the unaligned bytes
     for(int col = align - 1; col >= 0; --col)
       dst[col] = src[col];
