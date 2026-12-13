@@ -16,8 +16,8 @@
 set -euo pipefail
 
 KIT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-IMAGE="helios-windows:6.03.8-pinned-zap"
-IMAGE_FILE="$KIT/host/helios-windows-6.03.8-pinned-zap.tar.zst"
+IMAGE="helios-windows:6.03.8-pinned-uma"
+IMAGE_FILE="$KIT/host/helios-windows-6.03.8-pinned-uma.tar.zst"
 FORK_URL="https://github.com/Coletronix/LookingGlass.git"
 FORK_REF="helios-local"
 WB="${WINBOAT_DIR:-$HOME/.winboat}"
@@ -265,6 +265,7 @@ cmd_install() {
   if [ $rerun = 1 ]; then
     recreate "new settings"
     install_client
+    stage_guest
     cmd_finish
     return
   fi

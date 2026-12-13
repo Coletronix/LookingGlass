@@ -12,7 +12,10 @@
 # and an RCU expedite on virtio-gpu blob unmap (otherwise every unmap stalls
 # all GPU command processing for up to ~50ms while QEMU polls the grace period),
 # and KVM_X86_QUIRK_SLOT_ZAP_ALL disabled (otherwise every blob map/unmap
-# zaps all guest SPTEs: a VM-wide 20-40ms stall; HELIOS_KVM_SLOT_ZAP_ALL=1 reverts).
+# zaps all guest SPTEs: a VM-wide 20-40ms stall; HELIOS_KVM_SLOT_ZAP_ALL=1 reverts),
+# and VKR_UMA_SPLIT_HOST_VISIBLE=1 for integrated GPUs whose memory types are all
+# device-local and host-visible (non-LLC Intel: shared images were put in
+# host-visible memory and read back with the wrong layout).
 ARG BASE="ghcr.io/winboat-org/helios-windows:6.03.8"
 ARG PROTOCOL_REF="fe08e82c3819e8ee3c547b1ea810fde61f46fa78"
 ARG VIRGL_REF="34ef8546174c9a5b8c308239c6725422aa3879c5"
@@ -40,9 +43,11 @@ ARG VIRGL_REF
 RUN git init -q /src/virglrenderer \
     && git -C /src/virglrenderer fetch -q --depth=1 https://github.com/winboat-org/virglrenderer.git "$VIRGL_REF" \
     && git -C /src/virglrenderer checkout -q --detach FETCH_HEAD
-COPY patches/virglrenderer-hide-device-local-host-visible.patch /src/
+COPY patches/virglrenderer-hide-device-local-host-visible.patch \
+     patches/virglrenderer-uma-split-host-visible.patch /src/
 RUN cd /src/virglrenderer \
     && patch -p1 < /src/virglrenderer-hide-device-local-host-visible.patch \
+    && patch -p1 < /src/virglrenderer-uma-split-host-visible.patch \
     && PKG_CONFIG_PATH=/opt/helios/lib/pkgconfig:/opt/helios/share/pkgconfig:/opt/helios/lib/x86_64-linux-gnu/pkgconfig \
        meson setup /src/virglrenderer/build /src/virglrenderer --prefix=/opt/helios --libdir=lib \
          --buildtype=debugoptimized --wrap-mode=nodownload -Dplatforms=egl -Dvenus=true \
@@ -80,4 +85,5 @@ LABEL io.helios.qemu.commit="6577af923eac07522b4a6879854f1469c48c5801" \
       io.helios.qemu.spice="1" io.helios.virgl.worker="process" \
       io.helios.qemu.rcu-expedite="1" \
       io.helios.qemu.kvm-slot-zap-all="off" \
-      io.helios.vkr.hide-dl-hv="env"
+      io.helios.vkr.hide-dl-hv="env" \
+      io.helios.vkr.uma-split="env"

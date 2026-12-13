@@ -42,6 +42,10 @@ MESA_ENV = {
     "MESA_SHADER_CACHE_DIR": "/storage/helios-shader-cache",
     "MESA_SHADER_CACHE_MAX_SIZE": "10G",
     "VKR_HIDE_DEVICE_LOCAL_HOST_VISIBLE": "0",
+    # Integrated GPUs (all memory device-local and host-visible, e.g. non-LLC Intel):
+    # report them like a discrete GPU so shared images get device-local memory.
+    # No effect when the GPU has a device-local-only memory type.
+    "VKR_UMA_SPLIT_HOST_VISIBLE": "1",
 }
 VENDOR_SELECT = {"amd": "radeon_icd*", "intel": "intel_icd*"}
 
