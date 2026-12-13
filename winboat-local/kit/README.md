@@ -4,8 +4,8 @@ This adds GPU acceleration to a normal [WinBoat](https://www.winboat.app) instal
 graphics card for Direct3D 11/12, OpenGL and Vulkan. You also get a smooth full Windows desktop in a window
 on Linux (Looking Glass). WinBoat keeps working as before: it still manages the VM, and its app windows still work.
 
-It has been used day to day on an NVIDIA RTX 4070. **AMD and Intel GPUs should work but haven't been tested yet.**
-Please report what happens (see *If something goes wrong*).
+It has been used day to day on an NVIDIA RTX 4070, and tested on Intel Arrow Lake integrated graphics.
+**AMD GPUs should work but haven't been tested yet.** Please report what happens (see *If something goes wrong*).
 
 ## What you need
 
@@ -83,6 +83,18 @@ Start Looking Glass any time with `winboat-lg`, or **WinBoat (Looking Glass)** i
   ```
 
   This re-applies the settings; the Windows part doesn't need repeating.
+- **Intel integrated graphics: black screen, the display driver restarting over and over, or garbled icons.**
+  Newer Intel iGPUs (Meteor Lake, Arrow Lake, Lunar Lake) don't share a cache with the CPU, and the
+  prebuilt Helios driver then misses GPU writes. Setup applies a hotfix for this; on an installation made
+  with an older kit, run it yourself in Windows (as administrator) and restart Windows:
+
+  ```
+  powershell -ExecutionPolicy Bypass -File \\host.lan\Data\winboat-helios-guest\Fix-HeliosMapCache.ps1
+  ```
+
+  `-Check` shows whether it is applied, `-Revert` restores the original driver. Also make sure
+  `~/.winboat/docker-compose.yml` has `VKR_UMA_SPLIT_HOST_VISIBLE: '1'` and the
+  `helios-windows:6.03.8-pinned-uma` image (re-running `./install.sh` sets both).
 - AMD/Intel only: if games crash while loading, open `~/.winboat/docker-compose.yml`, change
   `VKR_HIDE_DEVICE_LOCAL_HOST_VISIBLE: '0'` to `'1'`, then run `docker compose up -d` in `~/.winboat`.
 - If the Windows desktop goes black or freezes, wait a few seconds; Windows usually recovers by itself.
@@ -109,10 +121,12 @@ Start Looking Glass any time with `winboat-lg`, or **WinBoat (Looking Glass)** i
 | `guest/HeliosSetup.exe` | Helios Windows GPU driver installer (test-signed; it turns on Windows test-signing). |
 | `guest/LookingGlass/` | Looking Glass display driver (IDD) and the IVSHMEM driver. |
 | `guest/flipshim/` | Optional `dxgi.dll` for older DirectX 11 games. |
+| `guest/Fix-HeliosMapCache.ps1` | Hotfix for the Helios driver on Intel iGPUs without a shared CPU/GPU cache (see above). |
 | `guest/Setup.cmd`, `Setup.ps1` | Windows setup that does all of the above. |
 
 Sources:
 - **Looking Glass and the host image:** <https://github.com/Coletronix/LookingGlass>, branch `helios-local`.
   `winboat-local/` has the image Dockerfile and patches. `./install.sh --build-image` builds the image from
   there instead of using the file.
-- **Helios:** <https://github.com/winboat-org>.
+- **Helios:** <https://github.com/winboat-org>. The driver fix behind `Fix-HeliosMapCache.ps1` is on
+  <https://github.com/Coletronix/helios>, branch `fix/map-blob-host-cache`.
