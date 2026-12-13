@@ -81,6 +81,16 @@ function Get-Resolution {
     return '1920x1080'
 }
 
+function Install-HeliosHotfix {
+    # Fixes GPU hangs on Intel iGPUs without a shared cache (see Fix-HeliosMapCache.ps1).
+    # Loads at the next restart, which install.sh's final step does anyway.
+    $fix = Join-Path $Kit 'Fix-HeliosMapCache.ps1'
+    if (-not (Test-Path -LiteralPath $fix)) { return }
+    $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $out = & $ps -NoProfile -ExecutionPolicy Bypass -File $fix 2>&1 | Out-String
+    Log ("Helios driver hotfix: " + $out.Trim())
+}
+
 function Install-LookingGlass {
     Log 'Installing the IVSHMEM driver (shared memory for Looking Glass)'
     $out = & pnputil.exe /add-driver (Join-Path $Kit 'LookingGlass\ivshmem\ivshmem.inf') /install 2>&1 | Out-String
@@ -162,6 +172,7 @@ function Step {
     Log "Helios status: '$status'"
     switch ($status) {
         'finished' {
+            Install-HeliosHotfix
             Install-LookingGlass
             Finish-Setup
             return
@@ -219,6 +230,7 @@ Set-AutoLogon
 $st = Get-HeliosStatus
 if ($st -and $st.status -eq 'finished') {
     Log 'Helios is already installed; installing Looking Glass.'
+    Install-HeliosHotfix
     Install-LookingGlass
     Finish-Setup
     exit 0
