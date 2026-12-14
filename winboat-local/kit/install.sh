@@ -16,8 +16,8 @@
 set -euo pipefail
 
 KIT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-IMAGE="helios-windows:6.03.8-pinned-uma"
-IMAGE_FILE="$KIT/host/helios-windows-6.03.8-pinned-uma.tar.zst"
+IMAGE="helios-windows:6.03.8-pinned-r3"
+IMAGE_FILE="$KIT/host/helios-windows-6.03.8-pinned-r3.tar.zst"
 FORK_URL="https://github.com/Coletronix/LookingGlass.git"
 FORK_REF="helios-local"
 WB="${WINBOAT_DIR:-$HOME/.winboat}"
