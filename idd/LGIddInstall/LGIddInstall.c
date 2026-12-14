@@ -203,7 +203,7 @@ bool findIddDevice(IDD_FOUND_PROC procFound, void *pContext)
 
     bool found = false;
 
-    for (LPWSTR lpHwId = lpBuffer; *lpHwId; lpHwId += wcslen(lpBuffer) + 1)
+    for (LPWSTR lpHwId = lpBuffer; *lpHwId; lpHwId += wcslen(lpHwId) + 1)
     {
       if (!lstrcmpiW(lpHwId, LGIDD_HWID))
       {
@@ -345,7 +345,6 @@ void destroyIddDevice(LPBOOL pbNeedRestart)
 bool getIddInfPath(LPWSTR lpszInf)
 {
   WCHAR szDir[MAX_PATH];
-  WCHAR szInf[MAX_PATH];
 
   if (!GetModuleFileNameW(NULL, szDir, MAX_PATH))
   {
@@ -362,7 +361,7 @@ bool getIddInfPath(LPWSTR lpszInf)
 
   if (!PathFileExistsW(lpszInf))
   {
-    fwprintf(stderr, L"INF file does not exist: %s\n", szInf);
+    fwprintf(stderr, L"INF file does not exist: %s\n", lpszInf);
     return false;
   }
 

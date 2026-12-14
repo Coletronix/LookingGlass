@@ -94,7 +94,20 @@ Start Looking Glass any time with `winboat-lg`, or **WinBoat (Looking Glass)** i
 
   `-Check` shows whether it is applied, `-Revert` restores the original driver. Also make sure
   `~/.winboat/docker-compose.yml` has `VKR_UMA_SPLIT_HOST_VISIBLE: '1'` and the
-  `helios-windows:6.03.8-pinned-uma` image (re-running `./install.sh` sets both).
+  `helios-windows:6.03.8-pinned-r3` image (re-running `./install.sh` sets both).
+- **AMD: DirectX 12 apps and games fail to start, or the container log shows
+  `vn_encode_VkPhysicalDeviceFragmentShadingRateKHR: Assertion ... failed`.** The AMD Linux driver
+  reports variable-rate-shading data in a form the older host image crashed on. Re-run `./install.sh`
+  to switch to the `helios-windows:6.03.8-pinned-r3` image, which fixes it.
+- **Looking Glass shows nothing and Windows has no "Looking Glass Indirect Display Device".** Older kits
+  could fail to install it without saying so (the installer crashed on some machines). In Windows, run
+  this as administrator, then start the viewer again:
+
+  ```
+  cd "C:\Program Files\Looking Glass (IDD)"
+  copy /y \\host.lan\Data\winboat-helios-guest\LookingGlass\LGIddInstall.exe .
+  LGIddInstall.exe install
+  ```
 - AMD/Intel only: if games crash while loading, open `~/.winboat/docker-compose.yml`, change
   `VKR_HIDE_DEVICE_LOCAL_HOST_VISIBLE: '0'` to `'1'`, then run `docker compose up -d` in `~/.winboat`.
 - If the Windows desktop goes black or freezes, wait a few seconds; Windows usually recovers by itself.

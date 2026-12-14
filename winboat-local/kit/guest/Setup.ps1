@@ -123,9 +123,20 @@ function Install-LookingGlass {
     New-ItemProperty -Force $rk -Name ExtraMode -PropertyType String -Value "$res@60*" | Out-Null
     Log "Looking Glass resolution: $res"
 
-    Push-Location $LgDir
-    try { $out = & .\LGIddInstall.exe install 2>&1 | Out-String } finally { Pop-Location }
-    Log $out.Trim()
+    # LGIddInstall can fail without printing anything (it used to crash while scanning
+    # devices), so check its exit code and that the device exists; retry once.
+    foreach ($attempt in 1, 2) {
+        Push-Location $LgDir
+        try { $out = & .\LGIddInstall.exe install 2>&1 | Out-String; $code = $LASTEXITCODE } finally { Pop-Location }
+        Log ("LGIddInstall exit code {0}: {1}" -f $code, $out.Trim())
+        $dev = Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue | Where-Object { $_.HardwareID -contains 'Root\LGIdd' }
+        if ($dev) { break }
+        Log "Looking Glass display device is missing after attempt $attempt"
+        Start-Sleep -Seconds 3
+    }
+    if (-not $dev) {
+        Log 'Error: the Looking Glass display driver did not install; Looking Glass will show no picture.'
+    }
 
     # The Looking Glass helper needs a signed-in console session; WinBoat sets up autologon.
     $wl = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'
