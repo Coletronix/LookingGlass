@@ -120,6 +120,11 @@ void CDebug::Init(const wchar_t * name)
 {
   m_logDir = getLogPath();
 
+  DWORD trace = 0, size = sizeof(trace);
+  if (RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\LookingGlass\\IDD", L"LogTrace",
+        RRF_RT_REG_DWORD, NULL, &trace, &size) == ERROR_SUCCESS)
+    m_trace = trace != 0;
+
   // don't redirect the debug output if running under a debugger
   if (IsDebuggerPresent())
     return;
@@ -183,6 +188,8 @@ void CDebug::LogStr(CDebug::Level level, const char *function, int line, bool wi
 
 void CDebug::Log_va(CDebug::Level level, const char *function, int line, const char *fmt, va_list args)
 {
+  if (!Enabled(level))
+    return;
   char *result;
   if (vasprintf(&result, fmt, args) < 0)
   {
@@ -204,6 +211,8 @@ void CDebug::Log(CDebug::Level level, const char *function, int line, const char
 
 void CDebug::Log_va(CDebug::Level level, const char *function, int line, const wchar_t *fmt, va_list args)
 {
+  if (!Enabled(level))
+    return;
   wchar_t *result;
   if (vaswprintf(&result, fmt, args) < 0)
   {
@@ -259,6 +268,8 @@ void CDebug::LogStrHR(CDebug::Level level, HRESULT hr, const char *function, int
 
 void CDebug::LogHR(CDebug::Level level, HRESULT hr, const char *function, int line, const char *fmt, ...)
 {
+  if (!Enabled(level))
+    return;
   char *result;
   va_list args;
   va_start(args, fmt);
@@ -276,6 +287,8 @@ void CDebug::LogHR(CDebug::Level level, HRESULT hr, const char *function, int li
 
 void CDebug::LogHR(CDebug::Level level, HRESULT hr, const char *function, int line, const wchar_t *fmt, ...)
 {
+  if (!Enabled(level))
+    return;
   wchar_t *result;
   va_list args;
   va_start(args, fmt);
@@ -301,13 +314,14 @@ void CDebug::Write(const wchar_t *line)
 
   DWORD cbRequired = WideCharToMultiByte(CP_UTF8, 0, line, -1, NULL, 0, NULL, NULL);
   LPSTR utf8 = (LPSTR) malloc(cbRequired);
+  AcquireSRWLockExclusive(&m_lock);
   if (!utf8)
-  {
     m_stream << "Out of memory while logging" << std::endl;
-    return;
+  else
+  {
+    WideCharToMultiByte(CP_UTF8, 0, line, -1, utf8, cbRequired, NULL, NULL);
+    m_stream << utf8 << std::flush;
   }
-
-  WideCharToMultiByte(CP_UTF8, 0, line, -1, utf8, cbRequired, NULL, NULL);
-  m_stream << utf8 << std::flush;
+  ReleaseSRWLockExclusive(&m_lock);
   free(utf8);
 }

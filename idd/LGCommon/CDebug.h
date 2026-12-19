@@ -28,6 +28,13 @@ class CDebug
   private:
     std::ofstream m_stream;
     std::wstring m_logDir;
+    /* Write() is called from several threads (swapchain, pipe, device); one
+     * std::ofstream must not be written concurrently. */
+    SRWLOCK m_lock = SRWLOCK_INIT;
+    /* TRACE lines are per-frame; each one is a synchronous flushed write on
+     * the frame thread, so they are dropped unless LogTrace=1 is set under
+     * HKLM\SOFTWARE\LookingGlass\IDD. */
+    bool m_trace = false;
     void Write(const wchar_t *line);
 
   public:
@@ -46,6 +53,7 @@ class CDebug
     };
 
     const wchar_t *logDir() { return m_logDir.c_str(); }
+    bool Enabled(CDebug::Level level) const { return level != LEVEL_TRACE || m_trace; }
     void Init(const wchar_t * name);
     void Log_va(CDebug::Level level, const char *function, int line, const wchar_t *fmt, va_list args);
     void Log(CDebug::Level level, const char *function, int line, const wchar_t *fmt, ...);

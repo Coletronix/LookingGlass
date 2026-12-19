@@ -436,7 +436,7 @@ bool CSwapChainProcessor::SwapChainThreadCore()
 
         hr = IddCxSwapChainReleaseAndAcquireSystemBuffer(m_hSwapChain, &buffer);
         if (hr != E_PENDING)
-          DEBUG_INFO("IddCx system acquire returned hr=0x%08x frame=%u dirty=%u buffer=%p pitch=%u",
+          g_debug.Log(FAILED(hr) ? CDebug::LEVEL_INFO : CDebug::LEVEL_TRACE, __FUNCTION__, __LINE__, "IddCx system acquire returned hr=0x%08x frame=%u dirty=%u buffer=%p pitch=%u",
             hr, meta.PresentationFrameNumber, meta.DirtyRectCount,
             sysBuffer.pBuffer, sysBuffer.Pitch);
         if (SUCCEEDED(hr))
@@ -453,7 +453,7 @@ bool CSwapChainProcessor::SwapChainThreadCore()
 
         hr = IddCxSwapChainReleaseAndAcquireBuffer(m_hSwapChain, &buffer);
         if (hr != E_PENDING)
-          DEBUG_INFO("IddCx acquire returned hr=0x%08x frame=%u dirty=%u moves=%u surface=%p",
+          g_debug.Log(FAILED(hr) ? CDebug::LEVEL_INFO : CDebug::LEVEL_TRACE, __FUNCTION__, __LINE__, "IddCx acquire returned hr=0x%08x frame=%u dirty=%u moves=%u surface=%p",
             hr, buffer.MetaData.PresentationFrameNumber,
             buffer.MetaData.DirtyRectCount, buffer.MetaData.MoveRegionCount,
             buffer.MetaData.pSurface);
@@ -477,7 +477,7 @@ bool CSwapChainProcessor::SwapChainThreadCore()
 
       hr = IddCxSwapChainReleaseAndAcquireBuffer2(m_hSwapChain, &acquireIn, &buffer);
       if (hr != E_PENDING)
-        DEBUG_INFO("IddCx acquire2 returned hr=0x%08x frame=%u dirty=%u surface=%p",
+        g_debug.Log(FAILED(hr) ? CDebug::LEVEL_INFO : CDebug::LEVEL_TRACE, __FUNCTION__, __LINE__, "IddCx acquire2 returned hr=0x%08x frame=%u dirty=%u surface=%p",
           hr, buffer.MetaData.PresentationFrameNumber,
           buffer.MetaData.DirtyRectCount, buffer.MetaData.pSurface);
       if (SUCCEEDED(hr))
@@ -496,7 +496,7 @@ bool CSwapChainProcessor::SwapChainThreadCore()
 
       hr = IddCxSwapChainReleaseAndAcquireBuffer(m_hSwapChain, &buffer);
       if (hr != E_PENDING)
-        DEBUG_INFO("IddCx acquire legacy returned hr=0x%08x frame=%u dirty=%u moves=%u surface=%p",
+        g_debug.Log(FAILED(hr) ? CDebug::LEVEL_INFO : CDebug::LEVEL_TRACE, __FUNCTION__, __LINE__, "IddCx acquire legacy returned hr=0x%08x frame=%u dirty=%u moves=%u surface=%p",
           hr, buffer.MetaData.PresentationFrameNumber,
           buffer.MetaData.DirtyRectCount, buffer.MetaData.MoveRegionCount,
           buffer.MetaData.pSurface);
@@ -511,7 +511,9 @@ bool CSwapChainProcessor::SwapChainThreadCore()
 
     if (hr == E_PENDING)
     {
-      if (!m_dx12Device && (++pendingPolls == 1 || (pendingPolls % 300) == 0))
+      /* pendingPolls restarts at every frame, so "== 1" fires once per frame:
+       * only a long wait (300 polls, ~5 s) is worth an INFO line */
+      if (!m_dx12Device && (pendingPolls++ % 300) == 299)
         DEBUG_INFO("IddCx swapchain pending (polls=%u, systemMemory=%u, legacyAcquire=1)",
           pendingPolls, swapChainInSystemMemory);
 
@@ -840,7 +842,7 @@ bool CSwapChainProcessor::SwapChainNewFrameSystem(const IDDCX_SYSTEM_BUFFER_INFO
   m_nbDirtyRects = nbDirtyRects;
 
   const LONG frames = InterlockedIncrement(&m_systemFrameCount);
-  if (frames == 1 || (frames % 120) == 0)
+  if (frames == 1 || (frames % 600) == 0)
     DEBUG_INFO("System-buffer frame %ld: %ux%u srcPitch=%u dstPitch=%u format=0x%x dirty=%u rows=%llu rowBytes=%llu",
       frames, sysBuffer.Width, sysBuffer.Height, sysBuffer.Pitch, buffer.pitch,
       sysBuffer.Format, nbDirtyRects, (unsigned long long)rows, (unsigned long long)rowBytes);
@@ -905,7 +907,7 @@ bool CSwapChainProcessor::SwapChainNewFrameD3D11(ComPtr<IDXGIResource> acquiredB
 
   D3D11_TEXTURE2D_DESC desc = {};
   texture->GetDesc(&desc);
-  DEBUG_INFO("D3D11 fallback frame: %ux%u format=0x%x sample=%u/%u dirty=%u",
+  DEBUG_TRACE("D3D11 fallback frame: %ux%u format=0x%x sample=%u/%u dirty=%u",
     desc.Width, desc.Height, desc.Format, desc.SampleDesc.Count,
     desc.SampleDesc.Quality, dirtyRectCount);
 
@@ -1275,7 +1277,7 @@ bool CSwapChainProcessor::SwapChainNewFrameD3D11(ComPtr<IDXGIResource> acquiredB
   }
 
   const LONG frames = InterlockedIncrement(&m_systemFrameCount);
-  if (frames == 1 || (frames % 30) == 0)
+  if (frames == 1 || (frames % 600) == 0)
     DEBUG_INFO("D3D11 fallback frame %ld: %ux%u srcPitch=%u dstPitch=%u format=0x%x dirty=%u copy=%s rects=%u copiedRows=%llu copiedBytes=%llu rows=%llu rowBytes=%llu first=0x%08x center=0x%08x sampleNonZero=%u/%u sampleHash=0x%llx",
       frames, desc.Width, desc.Height, mapped.RowPitch, buffer.pitch,
       desc.Format, nbDirtyRects, copyFullFrame ? "full" : "dirty", copiedRects,
