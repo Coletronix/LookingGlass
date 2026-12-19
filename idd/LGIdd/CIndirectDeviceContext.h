@@ -175,6 +175,9 @@ private:
   bool m_doSetMode = false;
   volatile LONG m_replugMonitorQueued = 0;
   volatile LONG m_recoverModeUpdateSwapChain = 0;
+  /* GetTickCount64() before which a queued replug is held back (see
+   * OnSwapChainDeviceLost) */
+  volatile LONG64 m_replugNotBefore = 0;
   /* see ProcessorSerial() */
   HANDLE m_processorSerial = nullptr;
 
