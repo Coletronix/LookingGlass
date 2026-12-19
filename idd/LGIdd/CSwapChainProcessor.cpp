@@ -305,18 +305,13 @@ HRESULT CSwapChainProcessor::SetSwapChainDevice()
    * (iddcx object teardown under a live call = list corruption failfast);
    * NotifyBindingDone also restarts the stale-binding clock on success */
   m_devContext->NotifyBindingStart();
-  for (UINT attempt = 0; attempt < 5; ++attempt)
-  {
-    hr = IddCxSwapChainSetDevice(m_hSwapChain, &setDevice);
-    if (SUCCEEDED(hr))
-      break;
-
-    DEBUG_WARN_HR(hr, "IddCxSwapChainSetDevice attempt %u failed", attempt + 1);
-    if (hr != DXGI_ERROR_ACCESS_LOST)
-      break;
-
-    Sleep(100);
-  }
+  /* exactly once per swapchain: a failed call (DXGI_ERROR_ACCESS_LOST while
+   * the OS is already re-assigning, e.g. right after a driver install) leaves
+   * IddCx's swapchain half-opened, and calling it again fail-fasts WUDFHost
+   * in IddSwapChain::Open (CloseHandle of a handle that is already gone,
+   * 0xC0000409). The thread exits instead; the OS assigns a new swapchain or
+   * the self-exit replug recovers. */
+  hr = IddCxSwapChainSetDevice(m_hSwapChain, &setDevice);
   m_devContext->NotifyBindingDone();
   if (FAILED(hr))
   {
