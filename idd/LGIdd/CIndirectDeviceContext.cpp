@@ -78,8 +78,9 @@ static const ULONGLONG REPLUG_SETTLE_MS     = 1000;
 static const ULONGLONG DEVICEINIT_TIMEOUT_MS = 45000;
 static const ULONGLONG MIDSTREAM_STALL_MS   = 45000;
 /* how long a swapchain loss seen by the processor waits for the OS's own
- * Unassign/AssignSwapChain before it escalates to a monitor replug */
-static const ULONGLONG SWAPCHAIN_LOSS_GRACE_MS = 2000;
+ * Unassign/AssignSwapChain before it escalates to a monitor replug (a console
+ * disconnect took 1.4 s to unassign on the test VM) */
+static const ULONGLONG SWAPCHAIN_LOSS_GRACE_MS = 5000;
 static const LONG      OFFER_BACKOFF_MAX_SHIFT = 3;
 
 void CIndirectDeviceContext::EnterState(MonitorState s)
